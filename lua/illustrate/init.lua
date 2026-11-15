@@ -51,17 +51,28 @@ local function extract_path_from_figure()
     return file_path
 end
 
-local function read_optionally_caption_and_label(caption, label)
+-- Asks (optionally) for caption and label, then calls `on_done(caption, label)`.
+-- A cancelled prompt leaves the value nil, so the template placeholder is used.
+local function read_optionally_caption_and_label(caption, label, filetype, on_done)
+    local function ask_label()
+        local is_latex_or_typst_document = filetype == 'tex' or filetype == 'typst'
+        if label == nil and config.options.prompt_label and is_latex_or_typst_document then
+            utils.input("Provide label for the figure: ", nil, function(input)
+                on_done(caption, input)
+            end)
+        else
+            on_done(caption, label)
+        end
+    end
+
     if caption == nil and config.options.prompt_caption then
-        caption = vim.fn.input("Provide caption for the figure: ")
+        utils.input("Provide caption for the figure: ", nil, function(input)
+            caption = input
+            ask_label()
+        end)
+    else
+        ask_label()
     end
-
-    local is_latex_or_typst_document = vim.bo.filetype == 'tex' or vim.bo.filetype == 'typst'
-    if label == nil and config.options.prompt_label and is_latex_or_typst_document then
-        label = vim.fn.input("Provide label for the figure: ")
-    end
-
-    return caption, label
 end
 
 function M.open_under_cursor()
@@ -77,11 +88,14 @@ function M.open_under_cursor()
         end
 
         file_path = illustration_dir .. '/' .. filename
-        local open_was_successful = utils.open_file_in_vector_program(file_path)
+
+        -- Check existence up front: some apps (e.g. Inkscape) are launched in
+        -- the background with output discarded, so a failed open can't be
+        -- detected from the command's result.
+        local file_exists = vim.fn.filereadable(file_path) == 1
+        local open_was_successful = file_exists and utils.open_file_in_vector_program(file_path)
 
         if not open_was_successful then
-            local filename = vim.fn.input("File does not exist. Create now? ", file_path:match(".+/([^/]+)$"))
-
             local illustration_filetype = nil
             if file_path:match("%.ai$") then
                 illustration_filetype = 'ai'
@@ -92,20 +106,24 @@ function M.open_under_cursor()
                 return
             end
 
-            local new_document_path = create_documenmt(filename, illustration_filetype)
-            utils.open_file_in_vector_program(new_document_path)
+            local win = vim.api.nvim_get_current_win()
+            utils.input("File does not exist. Create now? ", filename, function(new_filename)
+                if not new_filename or new_filename == '' then
+                    return
+                end
+                utils.in_window(win, function()
+                    local new_document_path = create_documenmt(new_filename, illustration_filetype)
+                    utils.open_file_in_vector_program(new_document_path)
+                end)
+            end)
         end
     else
         vim.notify("[illustrate.nvim] No figure environment found under cursor", vim.log.levels.INFO)
     end
 end
 
-function M.create_and_open_svg(new_file_name, caption, label)
-    if new_file_name == nil then
-        new_file_name = vim.fn.input("[SVG] Filename (w/o extension): ")
-    end
-
-    if new_file_name == '' then
+local function validate_file_name(new_file_name)
+    if new_file_name == nil or new_file_name == '' then
         vim.notify("[illustrate.nvim] Figure name can't be empty.", vim.log.levels.ERROR)
         return false
     end
@@ -115,27 +133,52 @@ function M.create_and_open_svg(new_file_name, caption, label)
         return false
     end
 
-    caption, label = read_optionally_caption_and_label(caption, label)
-    return create_and_open(new_file_name, caption, label, 'svg')
+    return true
+end
+
+-- Prompts are asynchronous when vim.ui.input is overridden (e.g. snacks.nvim,
+-- dressing.nvim). In that case this returns nil and the work completes in the
+-- callbacks. With the built-in vim.ui.input (or when all values are passed in)
+-- everything runs synchronously and the success boolean is returned.
+local function prompt_create_and_open(new_file_name, caption, label, type)
+    local win = vim.api.nvim_get_current_win()
+    local filetype = vim.bo.filetype
+    local result = nil
+
+    local function with_file_name(name)
+        if not validate_file_name(name) then
+            result = false
+            return
+        end
+
+        read_optionally_caption_and_label(caption, label, filetype, function(final_caption, final_label)
+            result = utils.in_window(win, function()
+                return create_and_open(name, final_caption, final_label, type)
+            end)
+        end)
+    end
+
+    if new_file_name == nil then
+        utils.input("[" .. type:upper() .. "] Filename (w/o extension): ", nil, function(input)
+            if input == nil then
+                result = false -- cancelled
+                return
+            end
+            with_file_name(input)
+        end)
+    else
+        with_file_name(new_file_name)
+    end
+
+    return result
+end
+
+function M.create_and_open_svg(new_file_name, caption, label)
+    return prompt_create_and_open(new_file_name, caption, label, 'svg')
 end
 
 function M.create_and_open_ai(new_file_name, caption, label)
-    if new_file_name == nil then
-        new_file_name = vim.fn.input("[AI] Filename (w/o extension): ")
-    end
-
-    if new_file_name == '' then
-        vim.notify("[illustrate.nvim] Figure name can't be empty.", vim.log.levels.ERROR)
-        return false
-    end
-
-    if new_file_name:match("%.ai$") or new_file_name:match("%.svg$") then
-        vim.notify("[illustrate.nvim] The file name should not contain the file type (.ai/.svg).", vim.log.levels.ERROR)
-        return false
-    end
-
-    caption, label = read_optionally_caption_and_label(caption, label)
-    return create_and_open(new_file_name, caption, label, 'ai')
+    return prompt_create_and_open(new_file_name, caption, label, 'ai')
 end
 
 return M

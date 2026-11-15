@@ -7,6 +7,23 @@ function M.setup_notify()
     end
 end
 
+--- Prompt the user for input via vim.ui.input (overridable by plugins such as
+--- snacks.nvim, dressing.nvim or noice.nvim).
+--- `on_confirm` receives the entered text, or nil if the prompt was cancelled.
+function M.input(prompt, default, on_confirm)
+    vim.ui.input({ prompt = prompt, default = default }, on_confirm)
+end
+
+--- Run `fn` with `win` as the current window (if still valid), so that
+--- buffer-local operations target the buffer the user started from even when
+--- a floating input window was used in between.
+function M.in_window(win, fn)
+    if win and vim.api.nvim_win_is_valid(win) and win ~= vim.api.nvim_get_current_win() then
+        return vim.api.nvim_win_call(win, fn)
+    end
+    return fn()
+end
+
 function M.get_path_to_illustration_dir()
     local directory_name = config.options.illustration_dir
 

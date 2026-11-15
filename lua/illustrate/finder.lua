@@ -59,16 +59,26 @@ function M.search_create_copy_and_open()
                     local selection = action_state.get_selected_entry()
                     local file_extension = selection.value:match("^.+(%..+)$")
 
-                    local new_name = vim.fn.input("New filename (w/o extension): ") .. file_extension
-                    local illustration_dir_path = utils.get_path_to_illustration_dir()
-                    local destination_path = illustration_dir_path .. "/" .. new_name
                     local source_path = selection.value
+                    local win = vim.api.nvim_get_current_win()
 
-                    utils.copy(source_path, destination_path)
+                    utils.input("New filename (w/o extension): ", nil, function(input)
+                        if not input or input == '' then
+                            return
+                        end
 
-                    local relative_path = utils.get_relative_path(destination_path)
-                    utils.insert_include_code(relative_path)
-                    utils.open_file_in_vector_program(destination_path)
+                        utils.in_window(win, function()
+                            local new_name = input .. file_extension
+                            local illustration_dir_path = utils.get_path_to_illustration_dir()
+                            local destination_path = illustration_dir_path .. "/" .. new_name
+
+                            utils.copy(source_path, destination_path)
+
+                            local relative_path = utils.get_relative_path(destination_path)
+                            utils.insert_include_code(relative_path)
+                            utils.open_file_in_vector_program(destination_path)
+                        end)
+                    end)
                 end)
                 return true
             end,
